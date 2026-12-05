@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Optional
 
 from app.config import settings
+from app.llm_config import build_thinking_config
 from app.models import CasePacket, PhaseId, PhaseInfo, SessionState
 
 logger = logging.getLogger(__name__)
@@ -82,6 +83,12 @@ def _format_history(session: SessionState) -> str:
         else:
             lines.append(f"{tag} [System]: {t.text}")
     return "\n".join(lines)
+
+
+def _thinking_level_for_phase(phase: PhaseInfo) -> str:
+    if phase.id in (PhaseId.DEEP_DIVE, PhaseId.CURVEBALL):
+        return settings.gemini_deepdive_thinking_level
+    return settings.gemini_interviewer_thinking_level
 
 
 def _thinking_budget_for_phase(phase: PhaseInfo) -> int:
@@ -236,7 +243,12 @@ async def transcribe_audio_fast(
         "temperature": 0.0,
     }
     try:
-        config_kwargs["thinking_config"] = types.ThinkingConfig(thinking_budget=0)
+        config_kwargs["thinking_config"] = build_thinking_config(
+            settings.gemini_stt_model,
+            level=settings.gemini_stt_thinking_level,
+            budget=0,
+            default_level="MINIMAL",
+        )
     except Exception:
         pass
 
@@ -460,6 +472,7 @@ async def run_interviewer_turn_async(
     if whiteboard_png_bytes:
         contents.append(types.Part.from_bytes(data=whiteboard_png_bytes, mime_type="image/png"))
 
+    level = _thinking_level_for_phase(phase)
     budget = _thinking_budget_for_phase(phase)
     config_kwargs: dict[str, object] = {
         "system_instruction": system_instruction,
@@ -467,7 +480,12 @@ async def run_interviewer_turn_async(
         "temperature": 0.45,
     }
     try:
-        config_kwargs["thinking_config"] = types.ThinkingConfig(thinking_budget=budget)
+        config_kwargs["thinking_config"] = build_thinking_config(
+            settings.gemini_interviewer_model,
+            level=level,
+            budget=budget,
+            default_level="LOW",
+        )
     except Exception:
         pass
 

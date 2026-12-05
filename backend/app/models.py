@@ -249,6 +249,7 @@ class EvalReplayRequest(BaseModel):
     history: list[dict[str, str]] = Field(default_factory=list)
     whiteboard_diff: Optional[dict[str, object]] = None
     model_override: Optional[str] = None
+    thinking_level_override: Optional[str] = None
     thinking_budget_override: Optional[int] = Field(default=None, ge=0, le=8192)
     prompt_override: Optional[str] = None
     force_full_llm: bool = False

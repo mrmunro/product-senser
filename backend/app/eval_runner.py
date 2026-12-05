@@ -27,6 +27,10 @@ logger = logging.getLogger(__name__)
 
 # Approximate per-1M token pricing (USD) for cost estimation in evals.
 _MODEL_PRICING_PER_1M: dict[str, tuple[float, float]] = {
+    "gemini-3.5-flash-lite": (0.10, 0.40),
+    "gemini-3.5-flash": (0.20, 0.80),
+    "gemini-4-hydrogen": (0.50, 2.00),
+    "gemini-4-neon": (2.50, 10.00),
     "gemini-2.5-flash-lite": (0.10, 0.40),
     "gemini-2.5-flash": (0.15, 0.60),
     "gemini-2.5-pro": (1.25, 10.00),
@@ -534,8 +538,16 @@ async def replay_turn(req: EvalReplayRequest, storage: Storage) -> EvalReplayRes
         candidate_transcript=req.candidate_transcript,
     )
 
+    from app.llm_config import build_thinking_config
+
+    thinking_level = req.thinking_level_override
     thinking_budget = req.thinking_budget_override
-    if thinking_budget is None:
+    if thinking_level is None and thinking_budget is None:
+        thinking_level = (
+            settings.gemini_deepdive_thinking_level
+            if phase.id == PhaseId.DEEP_DIVE
+            else settings.gemini_interviewer_thinking_level
+        )
         thinking_budget = (
             settings.gemini_deepdive_thinking_budget
             if phase.id == PhaseId.DEEP_DIVE
@@ -547,9 +559,13 @@ async def replay_turn(req: EvalReplayRequest, storage: Storage) -> EvalReplayRes
         "response_mime_type": "application/json",
         "temperature": 0.4,
         "http_options": types.HttpOptions(timeout=timeout_ms),
+        "thinking_config": build_thinking_config(
+            model_name,
+            level=thinking_level,
+            budget=thinking_budget,
+            default_level="LOW",
+        ),
     }
-    if thinking_budget is not None:
-        config_kwargs["thinking_config"] = types.ThinkingConfig(thinking_budget=thinking_budget)
 
     llm_t0 = time.perf_counter()
     api_status_code = 200

@@ -208,6 +208,7 @@ async def _live_classify_kb(
     try:
         from google import genai
         from google.genai import types
+        from app.llm_config import build_thinking_config
 
         kb_lines = "\n".join(
             f"- {e.id}: {e.category} (e.g. {e.likely_questions[0] if e.likely_questions else ''})"
@@ -228,7 +229,12 @@ async def _live_classify_kb(
                 config=types.GenerateContentConfig(
                     response_mime_type="application/json",
                     temperature=0.0,
-                    thinking_config=types.ThinkingConfig(thinking_budget=0),
+                    thinking_config=build_thinking_config(
+                        settings.gemini_router_model,
+                        level=settings.gemini_router_thinking_level,
+                        budget=0,
+                        default_level="MINIMAL",
+                    ),
                 ),
             )
             usage = getattr(resp, "usage_metadata", None)

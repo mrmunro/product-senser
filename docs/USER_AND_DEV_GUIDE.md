@@ -76,13 +76,14 @@ Backend (FastAPI Async :8000)
 | Variable | Default | Meaning & Tuning Guidance |
 |---|---|---|
 | `GEMINI_API_KEY` | *(blank)* | Required for live mode. Blank activates deterministic local Demo Mode. |
-| `GEMINI_STT_MODEL` | `gemini-2.5-flash-lite` | Fast model for audio transcription only. Keep lightweight for <1s STT. |
-| `GEMINI_ROUTER_MODEL` | `gemini-2.5-flash-lite` | Fast model for KB matching, drift detection, and background prefetch. |
-| `GEMINI_INTERVIEWER_MODEL` | `gemini-2.5-flash` | Reasoning model for full interviewer turns (deep dives, curveballs, whiteboard critique). |
-| `GEMINI_EVALUATOR_MODEL` | `gemini-2.5-flash` | Post-session debrief model (can be upgraded to `gemini-2.5-pro` since it runs once at the end). |
-| `GEMINI_INTERVIEWER_THINKING_BUDGET` | `0` | Thinking tokens for Phases 1, 2, 5. Keep `0` to prevent 15–20s thinking delays on simple turns. |
-| `GEMINI_DEEPDIVE_THINKING_BUDGET` | `512` | Thinking tokens for Phases 3 & 4 (architecture & curveballs). Increase cautiously; higher values add latency. |
-| `GEMINI_EVALUATOR_THINKING_BUDGET` | `2048` | Thinking tokens for the final `debrief.md` scorecard. |
+| `GEMINI_STT_MODEL` | `gemini-3.5-flash-lite` | Fast model for audio transcription only. Keep lightweight for <1s STT. |
+| `GEMINI_ROUTER_MODEL` | `gemini-3.5-flash-lite` | Fast model for KB matching, drift detection, and background prefetch. |
+| `GEMINI_INTERVIEWER_MODEL` | `gemini-3.5-flash` (or `gemini-4-hydrogen`) | Reasoning model for full interviewer turns (deep dives, curveballs, whiteboard critique). |
+| `GEMINI_EVALUATOR_MODEL` | `gemini-3.5-flash` (or `gemini-4-hydrogen`) | Post-session debrief model. |
+| `GEMINI_STT_THINKING_LEVEL` / `GEMINI_ROUTER_THINKING_LEVEL` | `MINIMAL` | Gemini 3.5/4 thinking depth (`MINIMAL`, `LOW`, `MEDIUM`, `HIGH`, `XHIGH`). Note: Gemini 3.5+ rejects legacy numeric `thinking_budget` with `400 INVALID_ARGUMENT`; the backend automatically uses `thinking_level` for 3.5/4 models. |
+| `GEMINI_INTERVIEWER_THINKING_LEVEL` | `LOW` | Thinking depth for Phases 1, 2, 5. Keeps live turns fast. |
+| `GEMINI_DEEPDIVE_THINKING_LEVEL` | `MEDIUM` | Thinking depth for Phases 3 & 4 (architecture & curveballs). |
+| `GEMINI_EVALUATOR_THINKING_LEVEL` | `HIGH` | Thinking depth for the final `debrief.md` scorecard. |
 | `STT_TIMEOUT_SECONDS` | `10` | Hard timeout for audio transcription before returning HTTP `504`. |
 | `LLM_TIMEOUT_SECONDS` | `20` | Hard timeout for interviewer LLM calls before returning HTTP `504`. |
 | `OTEL_ENABLED` | `true` | Enables OpenTelemetry span export. Degrades silently if Phoenix is offline. |

@@ -144,3 +144,22 @@ def test_at9_prompts_and_eval_replay_api(tmp_path: Path, monkeypatch):
     assert body["phase"] == "brief_clarify"
     assert body["metrics"]["api_status_code"] == 200
     assert len(body["reply"]) > 10
+
+
+def test_gemini_35_and_4_use_thinking_level_not_budget():
+    """Gemini 3.5 & 4 models reject thinking_budget with 400 INVALID_ARGUMENT; must use thinking_level."""
+    from app.llm_config import build_thinking_config
+
+    for model in ("gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-4-hydrogen", "gemini-4-neon"):
+        cfg = build_thinking_config(model, level="MINIMAL", budget=0)
+        assert cfg.thinking_budget is None
+        assert cfg.thinking_level.value == "MINIMAL"
+
+        cfg_from_budget = build_thinking_config(model, budget=512)
+        assert cfg_from_budget.thinking_budget is None
+        assert cfg_from_budget.thinking_level.value == "LOW"
+
+    # Legacy 2.5 models still receive numeric thinking_budget
+    legacy_cfg = build_thinking_config("gemini-2.5-flash", budget=0)
+    assert legacy_cfg.thinking_budget == 0
+    assert legacy_cfg.thinking_level is None

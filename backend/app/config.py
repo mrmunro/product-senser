@@ -13,11 +13,19 @@ class Settings(BaseSettings):
     )
 
     gemini_api_key: str = ""
-    gemini_stt_model: str = "gemini-2.5-flash-lite"
-    gemini_router_model: str = "gemini-2.5-flash-lite"
-    gemini_interviewer_model: str = "gemini-2.5-flash"
-    gemini_evaluator_model: str = "gemini-2.5-flash"
+    gemini_stt_model: str = "gemini-3.5-flash-lite"
+    gemini_router_model: str = "gemini-3.5-flash-lite"
+    gemini_interviewer_model: str = "gemini-3.5-flash"
+    gemini_evaluator_model: str = "gemini-3.5-flash"
 
+    # Gemini 3.5 / 4 thinking levels (MINIMAL | LOW | MEDIUM | HIGH | XHIGH)
+    gemini_stt_thinking_level: str = "MINIMAL"
+    gemini_router_thinking_level: str = "MINIMAL"
+    gemini_interviewer_thinking_level: str = "LOW"
+    gemini_deepdive_thinking_level: str = "MEDIUM"
+    gemini_evaluator_thinking_level: str = "HIGH"
+
+    # Legacy Gemini 2.5 thinking budgets (used only if a 2.5 model is explicitly configured)
     gemini_interviewer_thinking_budget: int = 0
     gemini_deepdive_thinking_budget: int = 512
     gemini_evaluator_thinking_budget: int = 2048

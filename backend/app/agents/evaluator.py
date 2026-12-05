@@ -205,11 +205,21 @@ Be direct, high-bar, and specific to {case_packet.company}. Do not flatter gener
         contents.append(types.Part.from_bytes(data=png_bytes, mime_type="image/png"))
 
     try:
+        from app.llm_config import build_thinking_config
+
         client = genai.Client(api_key=settings.gemini_api_key)
         response = client.models.generate_content(
             model=settings.gemini_evaluator_model,
             contents=contents,
-            config=types.GenerateContentConfig(temperature=0.35),
+            config=types.GenerateContentConfig(
+                temperature=0.35,
+                thinking_config=build_thinking_config(
+                    settings.gemini_evaluator_model,
+                    level=settings.gemini_evaluator_thinking_level,
+                    budget=settings.gemini_evaluator_thinking_budget,
+                    default_level="HIGH",
+                ),
+            ),
         )
         text = (response.text or "").strip()
         if not text:

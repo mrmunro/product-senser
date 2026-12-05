@@ -216,6 +216,8 @@ async def run_background_analysis_and_prefetch(
         )
 
         def _call_gemini() -> str:
+            from app.llm_config import build_thinking_config
+
             client = genai.Client(api_key=settings.gemini_api_key)
             resp = client.models.generate_content(
                 model=settings.gemini_router_model,
@@ -223,7 +225,12 @@ async def run_background_analysis_and_prefetch(
                 config=types.GenerateContentConfig(
                     response_mime_type="application/json",
                     temperature=0.2,
-                    thinking_config=types.ThinkingConfig(thinking_budget=0),
+                    thinking_config=build_thinking_config(
+                        settings.gemini_router_model,
+                        level=settings.gemini_router_thinking_level,
+                        budget=0,
+                        default_level="MINIMAL",
+                    ),
                 ),
             )
             return (resp.text or "").strip()
