@@ -9,10 +9,12 @@ import {
   Layers,
   Loader2,
   Mic,
+  MicOff,
   Square,
   StopCircle,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
 import { api } from '../api';
 import { usePushToTalk } from '../hooks/usePushToTalk';
@@ -25,6 +27,15 @@ interface InterviewRoomProps {
   elevenlabsAvailable: boolean;
   onSessionCompleted: (completed: SessionState) => void;
   onExitToLobby: () => void;
+}
+
+const TURN_TIMEOUT_MS = 28_000;
+const SLOW_HINT_SECONDS = 8;
+const QUEUE_DISPATCH_DELAY_MS = 2_000;
+
+interface QueuedTurn {
+  blob: Blob;
+  durationSeconds: number;
 }
 
 function formatClock(totalSeconds: number): string {
@@ -50,8 +61,13 @@ export function InterviewRoom({
 }: InterviewRoomProps) {
   const [session, setSession] = useState<SessionState>(initialSession);
   const [elapsedSeconds, setElapsedSeconds] = useState<number>(initialSession.elapsed_seconds);
+  const [aiWaitSeconds, setAiWaitSeconds] = useState<number>(initialSession.ai_wait_seconds ?? 0);
   const [silenceSeconds, setSilenceSeconds] = useState<number>(0);
   const [submitting, setSubmitting] = useState<boolean>(false);
+  const [submitWaitSeconds, setSubmitWaitSeconds] = useState<number>(0);
+  const [isQueueRecording, setIsQueueRecording] = useState<boolean>(false);
+  const [queuedTurn, setQueuedTurn] = useState<QueuedTurn | null>(null);
+  const [queueDispatchPending, setQueueDispatchPending] = useState<boolean>(false);
   const [ending, setEnding] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [audioOnlyMode, setAudioOnlyMode] = useState<boolean>(!initialSession.whiteboard_enabled);
@@ -62,6 +78,13 @@ export function InterviewRoom({
   const nudgeInFlightRef = useRef(false);
   const hasEndedRef = useRef(false);
   const spokeOpeningRef = useRef(false);
+  const submittingRef = useRef(false);
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const abortReasonRef = useRef<'timeout' | 'interrupt' | null>(null);
+  const activeTurnSeqRef = useRef<number>(initialSession.active_turn_seq ?? 0);
+  const queueModeRef = useRef<boolean>(false);
+  const queuedTurnRef = useRef<QueuedTurn | null>(null);
+  const queueSendTimerRef = useRef<number | null>(null);
 
   const tts = useTTS(
     initialSession.tts_enabled,
@@ -102,12 +125,18 @@ export function InterviewRoom({
   const handleEndSession = useCallback(async () => {
     if (hasEndedRef.current) return;
     hasEndedRef.current = true;
+    if (queueSendTimerRef.current !== null) {
+      window.clearTimeout(queueSendTimerRef.current);
+      queueSendTimerRef.current = null;
+    }
+    abortReasonRef.current = 'interrupt';
+    abortControllerRef.current?.abort();
     tts.stop();
     setEnding(true);
     setError(null);
     try {
       if (!audioOnlyMode && whiteboardRef.current) {
-        const finalCapture = await whiteboardRef.current.captureSnapshot().catch(() => null);
+        const finalCapture = await whiteboardRef.current.captureSnapshot(true).catch(() => null);
         if (finalCapture) {
           await api
             .saveFinalWhiteboard({
@@ -129,15 +158,63 @@ export function InterviewRoom({
     }
   }, [audioOnlyMode, elapsedSeconds, onSessionCompleted, session.session_id, tts]);
 
-  const handleRecordingComplete = useCallback(
+  const clearQueuedTurn = useCallback(() => {
+    if (queueSendTimerRef.current !== null) {
+      window.clearTimeout(queueSendTimerRef.current);
+      queueSendTimerRef.current = null;
+    }
+    queuedTurnRef.current = null;
+    setQueuedTurn(null);
+    setQueueDispatchPending(false);
+  }, []);
+
+  const dispatchTurnRef = useRef<(blob: Blob, durationSeconds: number) => Promise<void>>(
+    async () => {},
+  );
+
+  const scheduleQueuedDispatch = useCallback(() => {
+    const next = queuedTurnRef.current;
+    if (!next) return;
+    if (queueSendTimerRef.current !== null) {
+      window.clearTimeout(queueSendTimerRef.current);
+    }
+    setQueueDispatchPending(true);
+    queueSendTimerRef.current = window.setTimeout(() => {
+      queueSendTimerRef.current = null;
+      const toSend = queuedTurnRef.current;
+      queuedTurnRef.current = null;
+      setQueuedTurn(null);
+      setQueueDispatchPending(false);
+      if (toSend && !hasEndedRef.current) {
+        void dispatchTurnRef.current(toSend.blob, toSend.durationSeconds);
+      }
+    }, QUEUE_DISPATCH_DELAY_MS);
+  }, []);
+
+  const dispatchTurn = useCallback(
     async (blob: Blob, durationSeconds: number) => {
+      submittingRef.current = true;
       setSubmitting(true);
+      setSubmitWaitSeconds(0);
       setError(null);
       setSilenceSeconds(0);
+
+      activeTurnSeqRef.current += 1;
+      const seq = activeTurnSeqRef.current;
+
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+      abortReasonRef.current = null;
+
+      const timeoutId = window.setTimeout(() => {
+        abortReasonRef.current = 'timeout';
+        controller.abort();
+      }, TURN_TIMEOUT_MS);
+
       try {
         const wbCapture =
           !audioOnlyMode && whiteboardRef.current
-            ? await whiteboardRef.current.captureSnapshot().catch(() => null)
+            ? await whiteboardRef.current.captureSnapshot(false).catch(() => null)
             : null;
 
         const res = await api.submitTurn({
@@ -150,12 +227,20 @@ export function InterviewRoom({
             ? (wbCapture.diff as unknown as Record<string, unknown>)
             : null,
           whiteboardScene: wbCapture?.sceneJson ?? null,
+          turnSeq: seq,
+          signal: controller.signal,
         });
+
+        // Discard late response if superseded by barge-in/interrupt
+        if (abortReasonRef.current === 'interrupt' || seq !== activeTurnSeqRef.current) {
+          return;
+        }
 
         setSession((prev) => ({
           ...prev,
           current_phase: res.current_phase,
           elapsed_seconds: res.elapsed_seconds,
+          active_turn_seq: res.turn_seq ?? seq,
           curveballs_injected: res.curveballs_injected,
           whiteboard_snapshots: res.whiteboard_snapshot
             ? [...prev.whiteboard_snapshots, res.whiteboard_snapshot]
@@ -171,29 +256,115 @@ export function InterviewRoom({
           }, 2500);
         }
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Failed to process your spoken turn');
+        const isAbort =
+          controller.signal.aborted ||
+          (err instanceof DOMException && err.name === 'AbortError');
+        if (isAbort) {
+          if (abortReasonRef.current === 'timeout') {
+            setError(
+              'Response timed out after 28s. Click Start Speaking or Interrupt to continue.',
+            );
+          }
+        } else {
+          setError(err instanceof Error ? err.message : 'Failed to process your spoken turn');
+        }
       } finally {
-        setSubmitting(false);
-        setSilenceSeconds(0);
+        window.clearTimeout(timeoutId);
+        if (abortControllerRef.current === controller) {
+          abortControllerRef.current = null;
+          submittingRef.current = false;
+          setSubmitting(false);
+          setSubmitWaitSeconds(0);
+          setSilenceSeconds(0);
+          if (queuedTurnRef.current && abortReasonRef.current !== 'interrupt' && !hasEndedRef.current) {
+            scheduleQueuedDispatch();
+          }
+        }
       }
     },
-    [audioOnlyMode, elapsedSeconds, handleEndSession, session.session_id, tts],
+    [audioOnlyMode, elapsedSeconds, handleEndSession, scheduleQueuedDispatch, session.session_id, tts],
+  );
+
+  dispatchTurnRef.current = dispatchTurn;
+
+  const handleRecordingComplete = useCallback(
+    (blob: Blob, durationSeconds: number) => {
+      if (queueModeRef.current || submittingRef.current) {
+        queueModeRef.current = false;
+        setIsQueueRecording(false);
+        const nextQueued: QueuedTurn = { blob, durationSeconds };
+        queuedTurnRef.current = nextQueued;
+        setQueuedTurn(nextQueued);
+        if (!submittingRef.current) {
+          scheduleQueuedDispatch();
+        }
+        return;
+      }
+      void dispatchTurn(blob, durationSeconds);
+    },
+    [dispatchTurn, scheduleQueuedDispatch],
   );
 
   const ptt = usePushToTalk({
-    disabled: submitting || ending || remainingSeconds <= 0,
+    disabled: ending || remainingSeconds <= 0,
     onRecordingStart: () => {
       tts.stop();
       setSilenceSeconds(0);
+      if (submittingRef.current && !queueModeRef.current) {
+        queueModeRef.current = true;
+        setIsQueueRecording(true);
+      }
     },
     onRecordingComplete: handleRecordingComplete,
   });
 
+  const handleInterruptAndSpeak = useCallback(() => {
+    if (ending || remainingSeconds <= 0) return;
+    abortReasonRef.current = 'interrupt';
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+    void api.cancelTurn(session.session_id, activeTurnSeqRef.current).catch(() => null);
+    tts.stop();
+    clearQueuedTurn();
+    submittingRef.current = false;
+    setSubmitting(false);
+    setSubmitWaitSeconds(0);
+    queueModeRef.current = false;
+    setIsQueueRecording(false);
+    setError(null);
+    void ptt.startRecording();
+  }, [clearQueuedTurn, ending, ptt, remainingSeconds, session.session_id, tts]);
+
+  const handleStartQueueRecording = useCallback(() => {
+    if (ending || remainingSeconds <= 0 || ptt.isRecording) return;
+    queueModeRef.current = true;
+    setIsQueueRecording(true);
+    void ptt.startRecording();
+  }, [ending, ptt, remainingSeconds]);
+
+  // Cleanup timers and in-flight requests on unmount
+  useEffect(() => {
+    return () => {
+      if (queueSendTimerRef.current !== null) {
+        window.clearTimeout(queueSendTimerRef.current);
+      }
+      abortReasonRef.current = 'interrupt';
+      abortControllerRef.current?.abort();
+    };
+  }, []);
+
   // Main 1-second session clock & silence nudge tracker
+  // Clock Fairness: pause elapsedSeconds while submitting === true, and track aiWaitSeconds separately.
   useEffect(() => {
     if (ending || session.status !== 'active') return;
 
     const id = window.setInterval(() => {
+      if (submitting) {
+        setAiWaitSeconds((prev) => prev + 1);
+        setSubmitWaitSeconds((prev) => prev + 1);
+        return;
+      }
+
       setElapsedSeconds((prev) => {
         const next = prev + 1;
         if (next >= totalDurationSeconds && !hasEndedRef.current) {
@@ -202,7 +373,7 @@ export function InterviewRoom({
         return next;
       });
 
-      if (!isInReadingGrace && !ptt.isRecording && !submitting && session.silence_nudge_seconds > 0) {
+      if (!isInReadingGrace && !ptt.isRecording && session.silence_nudge_seconds > 0) {
         setSilenceSeconds((prev) => prev + 1);
       }
     }, 1000);
@@ -274,10 +445,23 @@ export function InterviewRoom({
         </div>
 
         <div className="room-topbar-right">
-          <div className={`countdown-chip ${timerUrgency}`} title="Remaining interview time">
+          <div
+            className={`countdown-chip ${timerUrgency} ${submitting ? 'paused' : ''}`}
+            title={
+              submitting
+                ? `Clock paused while AI responds · AI wait: ${formatClock(aiWaitSeconds)}`
+                : `Remaining interview time · AI wait: ${formatClock(aiWaitSeconds)}`
+            }
+          >
             <Clock size={16} />
             <span>{formatClock(remainingSeconds)}</span>
             <small>/ {session.duration_minutes}:00</small>
+            {submitting && <span className="clock-paused-tag">Paused</span>}
+            {!submitting && aiWaitSeconds > 0 && (
+              <span className="ai-wait-tag" title="Total time spent waiting for AI responses">
+                +{aiWaitSeconds}s AI
+              </span>
+            )}
           </div>
 
           <button
@@ -426,55 +610,97 @@ export function InterviewRoom({
           </div>
 
           <div className="transcript-scroll">
-            {session.turns.map((turn) => (
-              <div
-                key={turn.id}
-                className={`turn-bubble ${turn.role} ${turn.is_nudge ? 'nudge' : ''} ${
-                  turn.curveball_index !== null ? 'curveball' : ''
-                }`}
-              >
-                <div className="turn-header">
-                  <div className="turn-speaker">
-                    <strong>{turn.speaker_name}</strong>
-                    {turn.speaker_role && <span className="muted"> · {turn.speaker_role}</span>}
-                    {turn.is_nudge && <span className="mini-tag nudge-tag">Thinking-Out-Loud Nudge</span>}
-                    {turn.curveball_index !== null && (
-                      <span className="mini-tag curveball-tag">Curveball</span>
+            {session.turns.map((turn) => {
+              if (turn.is_backchannel) {
+                return (
+                  <div
+                    key={turn.id}
+                    className="turn-bubble interviewer backchannel-chip"
+                    title={
+                      turn.metrics
+                        ? `${turn.metrics.route} · ${Math.round(turn.metrics.total_ms)}ms`
+                        : undefined
+                    }
+                  >
+                    <span className="backchannel-dot" />
+                    <span className="backchannel-speaker">{turn.speaker_name}:</span>
+                    <span className="backchannel-text">{turn.text || 'Noted — continue'}</span>
+                    <span className="turn-meta">{formatClock(turn.elapsed_seconds)}</span>
+                    {turn.metrics && (
+                      <span className="latency-pill">
+                        {turn.metrics.route} · {Math.round(turn.metrics.total_ms)}ms
+                      </span>
                     )}
                   </div>
-                  <div className="turn-meta">
-                    <span>{formatClock(turn.elapsed_seconds)}</span>
-                    {turn.speaking_duration_seconds > 0 && (
-                      <span>· {Math.round(turn.speaking_duration_seconds)}s</span>
-                    )}
-                    {turn.role === 'interviewer' && tts.supported && (
-                      <button
-                        type="button"
-                        className="icon-btn"
-                        onClick={() => tts.speak(turn.text, true)}
-                        title="Replay interviewer audio"
-                      >
-                        <Volume2 size={13} />
-                      </button>
-                    )}
+                );
+              }
+
+              return (
+                <div
+                  key={turn.id}
+                  className={`turn-bubble ${turn.role} ${turn.is_nudge ? 'nudge' : ''} ${
+                    turn.curveball_index !== null ? 'curveball' : ''
+                  }`}
+                >
+                  <div className="turn-header">
+                    <div className="turn-speaker">
+                      <strong>{turn.speaker_name}</strong>
+                      {turn.speaker_role && <span className="muted"> · {turn.speaker_role}</span>}
+                      {turn.is_nudge && <span className="mini-tag nudge-tag">Thinking-Out-Loud Nudge</span>}
+                      {turn.curveball_index !== null && (
+                        <span className="mini-tag curveball-tag">Curveball</span>
+                      )}
+                    </div>
+                    <div className="turn-meta">
+                      <span>{formatClock(turn.elapsed_seconds)}</span>
+                      {turn.speaking_duration_seconds > 0 && (
+                        <span>· {Math.round(turn.speaking_duration_seconds)}s</span>
+                      )}
+                      {turn.metrics && (
+                        <span
+                          className="latency-pill"
+                          title={`Model: ${turn.metrics.model || 'n/a'} · Route: ${turn.metrics.route}`}
+                        >
+                          {turn.metrics.route} · {Math.round(turn.metrics.total_ms)}ms
+                        </span>
+                      )}
+                      {turn.role === 'interviewer' && tts.supported && (
+                        <button
+                          type="button"
+                          className="icon-btn"
+                          onClick={() => tts.speak(turn.text, true)}
+                          title="Replay interviewer audio"
+                        >
+                          <Volume2 size={13} />
+                        </button>
+                      )}
+                    </div>
                   </div>
+                  <p className="turn-text">{turn.text}</p>
+                  {turn.whiteboard_snapshot && (
+                    <div className="turn-wb-badge">
+                      <ImageIcon size={13} />
+                      <span>
+                        Whiteboard captured: {turn.whiteboard_diff_summary || turn.whiteboard_snapshot}
+                      </span>
+                    </div>
+                  )}
                 </div>
-                <p className="turn-text">{turn.text}</p>
-                {turn.whiteboard_snapshot && (
-                  <div className="turn-wb-badge">
-                    <ImageIcon size={13} />
-                    <span>
-                      Whiteboard captured: {turn.whiteboard_diff_summary || turn.whiteboard_snapshot}
-                    </span>
-                  </div>
-                )}
-              </div>
-            ))}
+              );
+            })}
 
             {submitting && (
               <div className="turn-bubble system">
                 <Loader2 size={15} className="spin" />
-                <span>Transcribing your answer and waiting for the panel…</span>
+                <span>
+                  Transcribing your answer and waiting for the panel…
+                  {submitWaitSeconds >= SLOW_HINT_SECONDS && (
+                    <span className="slow-hint">
+                      {' '}
+                      Taking longer than usual? Click Interrupt to re-ask.
+                    </span>
+                  )}
+                </span>
               </div>
             )}
             <div ref={logEndRef} />
@@ -488,28 +714,79 @@ export function InterviewRoom({
               </div>
             )}
 
+            {queueDispatchPending && (
+              <div className="queued-dispatch-bar">
+                <span>Sending queued follow-up…</span>
+                <button
+                  type="button"
+                  className="queued-cancel-btn"
+                  onClick={clearQueuedTurn}
+                >
+                  <X size={13} /> Cancel
+                </button>
+              </div>
+            )}
+
+            {submitting && queuedTurn && !isQueueRecording && !queueDispatchPending && (
+              <div className="queued-ready-bar">
+                <span>
+                  Follow-up queued ({Math.round(queuedTurn.durationSeconds)}s) — will send when panel finishes
+                </span>
+                <button
+                  type="button"
+                  className="queued-cancel-btn"
+                  onClick={clearQueuedTurn}
+                >
+                  <X size={13} /> Discard
+                </button>
+              </div>
+            )}
+
             <div className="ptt-row">
-              <button
-                type="button"
-                className={`ptt-btn ${ptt.isRecording ? `recording ${ptt.turnLengthStatus}` : ''}`}
-                disabled={submitting || ending || remainingSeconds <= 0}
-                onClick={ptt.toggleRecording}
-              >
-                {ptt.isRecording ? (
-                  <>
-                    <Square size={18} />
-                    <span>Done Speaking</span>
-                    <span className={`turn-timer ${ptt.turnLengthStatus}`}>
-                      {formatClock(ptt.recordingSeconds)}
-                    </span>
-                  </>
-                ) : (
-                  <>
+              {submitting && !ptt.isRecording ? (
+                <div className="ptt-barge-row">
+                  <button
+                    type="button"
+                    className="ptt-btn interrupt-btn"
+                    disabled={ending || remainingSeconds <= 0}
+                    onClick={handleInterruptAndSpeak}
+                  >
+                    <MicOff size={18} />
+                    <span>Interrupt &amp; Speak</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="ptt-btn queue-btn"
+                    disabled={ending || remainingSeconds <= 0}
+                    onClick={handleStartQueueRecording}
+                  >
                     <Mic size={18} />
-                    <span>{submitting ? 'Processing…' : 'Start Speaking (or Hold Spacebar)'}</span>
-                  </>
-                )}
-              </button>
+                    <span>{queuedTurn ? 'Re-record Queued Thought' : 'Queue Next Thought'}</span>
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  className={`ptt-btn ${ptt.isRecording ? `recording ${ptt.turnLengthStatus}` : ''}`}
+                  disabled={ending || remainingSeconds <= 0}
+                  onClick={ptt.toggleRecording}
+                >
+                  {ptt.isRecording ? (
+                    <>
+                      <Square size={18} />
+                      <span>{isQueueRecording ? 'Done Queuing Thought' : 'Done Speaking'}</span>
+                      <span className={`turn-timer ${ptt.turnLengthStatus}`}>
+                        {formatClock(ptt.recordingSeconds)}
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <Mic size={18} />
+                      <span>Start Speaking (or Hold Spacebar)</span>
+                    </>
+                  )}
+                </button>
+              )}
             </div>
 
             <div className="ptt-hints">

@@ -13,8 +13,21 @@ class Settings(BaseSettings):
     )
 
     gemini_api_key: str = ""
+    gemini_stt_model: str = "gemini-2.5-flash-lite"
+    gemini_router_model: str = "gemini-2.5-flash-lite"
     gemini_interviewer_model: str = "gemini-2.5-flash"
     gemini_evaluator_model: str = "gemini-2.5-flash"
+
+    gemini_interviewer_thinking_budget: int = 0
+    gemini_deepdive_thinking_budget: int = 512
+    gemini_evaluator_thinking_budget: int = 2048
+    stt_timeout_seconds: float = 10.0
+    llm_timeout_seconds: float = 20.0
+
+    otel_enabled: bool = True
+    otel_exporter_otlp_endpoint: str = "http://localhost:6006"
+    phoenix_project_name: str = "product-sense-harness"
+
     elevenlabs_api_key: str = ""
     elevenlabs_voice_id: str = "JBFqnCBsd6RMkjVDRZzb"
     elevenlabs_model_id: str = "eleven_flash_v2_5"

@@ -4,6 +4,8 @@ A local, voice-first **45-minute Product Sense & Architecture interview simulato
 
 Built from [docs/product-sense-interview-harness-spec.md](docs/product-sense-interview-harness-spec.md) and seeded with two Senior PM (External Developer Experience) case studies grounded in [docs/2026-11-24-sokin-senior-pm-external-developer-experience.md](docs/2026-11-24-sokin-senior-pm-external-developer-experience.md).
 
+> **Full User & Developer Guide:** See [docs/USER_AND_DEV_GUIDE.md](docs/USER_AND_DEV_GUIDE.md) for in-depth UI settings, OTel + Arize Phoenix tracing, reading structured logs, separated STT/reasoning `.env` tuning, Eval CLI usage (`scripts/eval_turns.py`), caching/costs, and prompt-injection/SSRF safety.
+
 ---
 
 ## Key Features

@@ -15,14 +15,52 @@ export interface WhiteboardDiffPayload {
 }
 
 export interface WhiteboardCapture {
-  pngBlob: Blob;
+  pngBlob: Blob | null;
   diff: WhiteboardDiffPayload;
   sceneJson: string;
   elementCount: number;
+  hasVisualChanges: boolean;
 }
 
 export interface WhiteboardPaneHandle {
-  captureSnapshot: () => Promise<WhiteboardCapture | null>;
+  captureSnapshot: (forcePng?: boolean) => Promise<WhiteboardCapture | null>;
+}
+
+const MAX_WHITEBOARD_WIDTH = 1024;
+
+async function resizePngIfNeeded(blob: Blob, maxWidth = MAX_WHITEBOARD_WIDTH): Promise<Blob> {
+  if (typeof document === 'undefined' || typeof URL.createObjectURL !== 'function') {
+    return blob;
+  }
+  const url = URL.createObjectURL(blob);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const image = new Image();
+      image.onload = () => resolve(image);
+      image.onerror = () => reject(new Error('Failed to decode whiteboard PNG'));
+      image.src = url;
+    });
+    if (img.width <= maxWidth || img.width === 0) {
+      return blob;
+    }
+    const scale = maxWidth / img.width;
+    const targetWidth = maxWidth;
+    const targetHeight = Math.max(1, Math.round(img.height * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = targetWidth;
+    canvas.height = targetHeight;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return blob;
+    ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
+    const resized = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob((out) => resolve(out), 'image/png'),
+    );
+    return resized ?? blob;
+  } catch {
+    return blob;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
 }
 
 interface SnapshotRecord {
@@ -41,102 +79,112 @@ export const WhiteboardPane = forwardRef<WhiteboardPaneHandle>(function Whiteboa
   const prevElementsRef = useRef<Map<string, SnapshotRecord>>(new Map());
   const [elementCount, setElementCount] = useState(0);
 
-  const captureSnapshot = useCallback(async (): Promise<WhiteboardCapture | null> => {
-    const excalidrawAPI = apiRef.current;
-    if (!excalidrawAPI) return null;
+  const captureSnapshot = useCallback(
+    async (forcePng = false): Promise<WhiteboardCapture | null> => {
+      const excalidrawAPI = apiRef.current;
+      if (!excalidrawAPI) return null;
 
-    const elements = extractActiveElements(excalidrawAPI);
-    if (elements.length === 0) {
-      return null;
-    }
-
-    const appState = excalidrawAPI.getAppState();
-    const files = excalidrawAPI.getFiles();
-
-    const pngBlob = await exportToBlob({
-      elements,
-      appState: {
-        ...appState,
-        exportWithDarkMode: false,
-        exportBackground: true,
-        viewBackgroundColor: '#ffffff',
-      },
-      files,
-      mimeType: 'image/png',
-      exportPadding: 24,
-    });
-
-    const prevMap = prevElementsRef.current;
-    const nextMap = new Map<string, SnapshotRecord>();
-
-    let addedCount = 0;
-    let modifiedCount = 0;
-    const newLabels: string[] = [];
-    const allLabels: string[] = [];
-
-    for (const el of elements) {
-      const rawText = 'text' in el && typeof el.text === 'string' ? el.text.trim() : '';
-      if (rawText) {
-        allLabels.push(rawText.replace(/\s+/g, ' ').slice(0, 60));
+      const elements = extractActiveElements(excalidrawAPI);
+      if (elements.length === 0) {
+        return null;
       }
-      const record: SnapshotRecord = {
-        id: el.id,
-        type: el.type,
-        version: el.version,
-        text: rawText,
-      };
-      nextMap.set(el.id, record);
 
-      const prev = prevMap.get(el.id);
-      if (!prev) {
-        addedCount += 1;
+      const appState = excalidrawAPI.getAppState();
+      const files = excalidrawAPI.getFiles();
+
+      const prevMap = prevElementsRef.current;
+      const nextMap = new Map<string, SnapshotRecord>();
+
+      let addedCount = 0;
+      let modifiedCount = 0;
+      const newLabels: string[] = [];
+      const allLabels: string[] = [];
+
+      for (const el of elements) {
+        const rawText = 'text' in el && typeof el.text === 'string' ? el.text.trim() : '';
         if (rawText) {
-          newLabels.push(rawText.replace(/\s+/g, ' ').slice(0, 60));
+          allLabels.push(rawText.replace(/\s+/g, ' ').slice(0, 60));
         }
-      } else if (prev.version !== record.version || prev.text !== record.text) {
-        modifiedCount += 1;
-        if (rawText && rawText !== prev.text) {
-          newLabels.push(rawText.replace(/\s+/g, ' ').slice(0, 60));
+        const record: SnapshotRecord = {
+          id: el.id,
+          type: el.type,
+          version: el.version,
+          text: rawText,
+        };
+        nextMap.set(el.id, record);
+
+        const prev = prevMap.get(el.id);
+        if (!prev) {
+          addedCount += 1;
+          if (rawText) {
+            newLabels.push(rawText.replace(/\s+/g, ' ').slice(0, 60));
+          }
+        } else if (prev.version !== record.version || prev.text !== record.text) {
+          modifiedCount += 1;
+          if (rawText && rawText !== prev.text) {
+            newLabels.push(rawText.replace(/\s+/g, ' ').slice(0, 60));
+          }
         }
       }
-    }
 
-    let removedCount = 0;
-    for (const id of prevMap.keys()) {
-      if (!nextMap.has(id)) {
-        removedCount += 1;
+      let removedCount = 0;
+      for (const id of prevMap.keys()) {
+        if (!nextMap.has(id)) {
+          removedCount += 1;
+        }
       }
-    }
 
-    prevElementsRef.current = nextMap;
+      prevElementsRef.current = nextMap;
 
-    const parts: string[] = [];
-    if (addedCount > 0) parts.push(`+${addedCount} added`);
-    if (modifiedCount > 0) parts.push(`${modifiedCount} updated`);
-    if (removedCount > 0) parts.push(`-${removedCount} removed`);
-    const labelPart = newLabels.length > 0 ? ` (${newLabels.slice(0, 4).join(', ')})` : '';
-    const summary =
-      parts.length > 0
-        ? `${parts.join(', ')}${labelPart} · ${elements.length} total`
-        : `No canvas changes · ${elements.length} total`;
+      const hasVisualChanges = addedCount + modifiedCount + removedCount > 0;
 
-    const sceneJson = serializeAsJSON(elements, appState, files, 'local');
+      const parts: string[] = [];
+      if (addedCount > 0) parts.push(`+${addedCount} added`);
+      if (modifiedCount > 0) parts.push(`${modifiedCount} updated`);
+      if (removedCount > 0) parts.push(`-${removedCount} removed`);
+      const labelPart = newLabels.length > 0 ? ` (${newLabels.slice(0, 4).join(', ')})` : '';
+      const summary =
+        parts.length > 0
+          ? `${parts.join(', ')}${labelPart} · ${elements.length} total`
+          : `No canvas changes · ${elements.length} total`;
 
-    return {
-      pngBlob,
-      diff: {
-        element_count: elements.length,
-        added_count: addedCount,
-        modified_count: modifiedCount,
-        removed_count: removedCount,
-        new_labels: newLabels.slice(0, 10),
-        all_labels: allLabels.slice(0, 25),
-        summary,
-      },
-      sceneJson,
-      elementCount: elements.length,
-    };
-  }, []);
+      const sceneJson = serializeAsJSON(elements, appState, files, 'local');
+
+      let pngBlob: Blob | null = null;
+      if (hasVisualChanges || forcePng) {
+        const rawPng = await exportToBlob({
+          elements,
+          appState: {
+            ...appState,
+            exportWithDarkMode: false,
+            exportBackground: true,
+            viewBackgroundColor: '#ffffff',
+          },
+          files,
+          mimeType: 'image/png',
+          exportPadding: 24,
+        });
+        pngBlob = await resizePngIfNeeded(rawPng, MAX_WHITEBOARD_WIDTH);
+      }
+
+      return {
+        pngBlob,
+        diff: {
+          element_count: elements.length,
+          added_count: addedCount,
+          modified_count: modifiedCount,
+          removed_count: removedCount,
+          new_labels: newLabels.slice(0, 10),
+          all_labels: allLabels.slice(0, 25),
+          summary,
+        },
+        sceneJson,
+        elementCount: elements.length,
+        hasVisualChanges,
+      };
+    },
+    [],
+  );
 
   useImperativeHandle(ref, () => ({ captureSnapshot }), [captureSnapshot]);
 

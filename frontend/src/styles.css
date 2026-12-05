@@ -1302,6 +1302,138 @@ code {
   border-radius: 0 8px 8px 0;
 }
 
+/* Phase 4 Async UX: Clock Fairness, Backchannel Chip, Latency Pill, Interrupt & Queue */
+.countdown-chip.paused {
+  border-color: rgba(99, 102, 241, 0.55);
+  background: rgba(99, 102, 241, 0.12);
+}
+
+.clock-paused-tag,
+.ai-wait-tag {
+  font-size: 0.68rem;
+  font-weight: 600;
+  padding: 0.08rem 0.42rem;
+  border-radius: 999px;
+  background: rgba(99, 102, 241, 0.22);
+  color: #c7d2fe;
+}
+
+.ai-wait-tag {
+  background: rgba(148, 163, 184, 0.14);
+  color: var(--muted);
+}
+
+.turn-bubble.backchannel-chip {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  align-self: flex-start;
+  padding: 0.35rem 0.75rem;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.08);
+  border: 1px solid rgba(16, 185, 129, 0.28);
+  font-size: 0.8rem;
+  margin-right: 0;
+}
+
+.backchannel-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: #34d399;
+  flex-shrink: 0;
+}
+
+.backchannel-speaker {
+  font-weight: 600;
+  color: #a7f3d0;
+}
+
+.backchannel-text {
+  color: var(--text);
+}
+
+.latency-pill {
+  font-size: 0.68rem;
+  font-weight: 600;
+  padding: 0.06rem 0.4rem;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.14);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.slow-hint {
+  color: #fcd34d;
+  font-weight: 500;
+}
+
+.queued-dispatch-bar,
+.queued-ready-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.5rem 0.75rem;
+  border-radius: 8px;
+  margin-bottom: 0.65rem;
+  font-size: 0.82rem;
+  font-weight: 600;
+  background: rgba(99, 102, 241, 0.16);
+  border: 1px solid rgba(99, 102, 241, 0.4);
+  color: #c7d2fe;
+}
+
+.queued-ready-bar {
+  background: rgba(16, 185, 129, 0.12);
+  border-color: rgba(16, 185, 129, 0.35);
+  color: #6ee7b7;
+}
+
+.queued-cancel-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  background: rgba(15, 23, 42, 0.55);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0.22rem 0.55rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.queued-cancel-btn:hover {
+  border-color: #f87171;
+  color: #fca5a5;
+}
+
+.ptt-barge-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.6rem;
+  width: 100%;
+}
+
+.ptt-btn.interrupt-btn {
+  background: rgba(239, 68, 68, 0.18);
+  border-color: rgba(239, 68, 68, 0.55);
+  color: #fecaca;
+}
+.ptt-btn.interrupt-btn:hover:not(:disabled) {
+  background: rgba(239, 68, 68, 0.3);
+}
+
+.ptt-btn.queue-btn {
+  background: var(--surface-2);
+  border-color: rgba(99, 102, 241, 0.5);
+  color: #c7d2fe;
+}
+.ptt-btn.queue-btn:hover:not(:disabled) {
+  background: rgba(99, 102, 241, 0.2);
+}
+
 @media (max-width: 960px) {
   .lobby-grid,
   .launch-panel,

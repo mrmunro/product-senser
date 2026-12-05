@@ -32,6 +32,37 @@ class InterviewerPersona(BaseModel):
     focus: str
 
 
+TurnRoute = Literal["backchannel", "prefetch", "kb_fastpath", "full_llm", "demo"]
+DriftStatus = Literal["on_track", "premature_solutioning", "out_of_scope_drift", "rabbit_hole"]
+
+
+class ClarificationEntry(BaseModel):
+    id: str
+    category: str
+    likely_questions: list[str] = Field(default_factory=list)
+    canonical_answer: str
+    speaker: str = ""
+    follow_up_hook: str = ""
+
+
+class TurnMetrics(BaseModel):
+    stt_ms: float = 0.0
+    router_ms: float = 0.0
+    llm_ms: float = 0.0
+    tts_ms: float = 0.0
+    total_ms: float = 0.0
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    total_tokens: int = 0
+    cost_usd: float = 0.0
+    model: str = ""
+    stt_model: str = ""
+    route: TurnRoute = "full_llm"
+    api_status_code: int = 200
+    drift_status: DriftStatus = "on_track"
+    interrupted: bool = False
+
+
 class CasePacket(BaseModel):
     id: str
     title: str
@@ -45,6 +76,9 @@ class CasePacket(BaseModel):
     hidden_facts: dict[str, str] = Field(default_factory=dict)
     curveballs: list[str] = Field(default_factory=list)
     evaluation_focus: list[str] = Field(default_factory=list)
+    clarification_kb: list[ClarificationEntry] = Field(default_factory=list)
+    phase_checkpoints: dict[str, list[str]] = Field(default_factory=dict)
+    out_of_scope_boundaries: list[str] = Field(default_factory=list)
 
 
 class CaseSummary(BaseModel):
@@ -90,6 +124,11 @@ class TranscriptTurn(BaseModel):
     delivery_notes: Optional[str] = None
     whiteboard_snapshot: Optional[str] = None
     whiteboard_diff_summary: Optional[str] = None
+    turn_seq: Optional[int] = None
+    route: Optional[TurnRoute] = None
+    is_backchannel: bool = False
+    drift_status: Optional[DriftStatus] = None
+    metrics: Optional[TurnMetrics] = None
 
 
 class SessionState(BaseModel):
@@ -111,6 +150,8 @@ class SessionState(BaseModel):
     current_phase: PhaseInfo
     phases: list[PhaseInfo]
     elapsed_seconds: int = 0
+    ai_wait_seconds: int = 0
+    active_turn_seq: int = 0
     curveballs_injected: list[int] = Field(default_factory=list)
     interviewers: list[InterviewerPersona] = Field(default_factory=list)
     candidate_brief_markdown: str = ""
@@ -180,4 +221,47 @@ class TurnResponse(BaseModel):
     elapsed_seconds: int
     curveballs_injected: list[int]
     whiteboard_snapshot: Optional[WhiteboardSnapshotMeta] = None
+    turn_seq: int = 0
+    route: TurnRoute = "full_llm"
+    is_backchannel: bool = False
+    drift_status: DriftStatus = "on_track"
+    drift_nudge: Optional[str] = None
+    metrics: Optional[TurnMetrics] = None
     should_hard_stop: bool = False
+
+
+class CancelTurnResponse(BaseModel):
+    session_id: str
+    cancelled_seq: int
+    active_turn_seq: int
+    status: str = "cancelled"
+
+
+class PromptUpdateRequest(BaseModel):
+    content: dict[str, object]
+
+
+class EvalReplayRequest(BaseModel):
+    case_id: str
+    candidate_transcript: str = Field(..., min_length=1, max_length=12000)
+    elapsed_seconds: int = Field(default=120, ge=0)
+    speaking_duration_seconds: float = Field(default=25.0, ge=0.0)
+    history: list[dict[str, str]] = Field(default_factory=list)
+    whiteboard_diff: Optional[dict[str, object]] = None
+    model_override: Optional[str] = None
+    thinking_budget_override: Optional[int] = Field(default=None, ge=0, le=8192)
+    prompt_override: Optional[str] = None
+    force_full_llm: bool = False
+
+
+class EvalReplayResponse(BaseModel):
+    case_id: str
+    phase: PhaseId
+    speaker_name: str
+    speaker_role: str
+    reply: str
+    route: TurnRoute
+    is_backchannel: bool = False
+    drift_status: DriftStatus = "on_track"
+    drift_reason: Optional[str] = None
+    metrics: TurnMetrics
