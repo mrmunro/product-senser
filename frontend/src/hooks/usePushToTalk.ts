@@ -23,6 +23,10 @@ export function usePushToTalk({
   const startedAtRef = useRef<number>(0);
   const timerRef = useRef<number | null>(null);
   const spaceHeldRef = useRef(false);
+  const onRecordingCompleteRef = useRef(onRecordingComplete);
+  const onRecordingStartRef = useRef(onRecordingStart);
+  onRecordingCompleteRef.current = onRecordingComplete;
+  onRecordingStartRef.current = onRecordingStart;
 
   const stopTracks = useCallback(() => {
     if (streamRef.current) {
@@ -73,7 +77,7 @@ export function usePushToTalk({
         setIsRecording(false);
         setRecordingSeconds(0);
         if (blob.size > 0) {
-          onRecordingComplete(blob, durationSec);
+          onRecordingCompleteRef.current(blob, durationSec);
         }
       };
 
@@ -82,7 +86,7 @@ export function usePushToTalk({
       recorder.start(250);
       setIsRecording(true);
       setRecordingSeconds(0);
-      onRecordingStart?.();
+      onRecordingStartRef.current?.();
 
       timerRef.current = window.setInterval(() => {
         setRecordingSeconds(Math.floor((Date.now() - startedAtRef.current) / 1000));
@@ -95,7 +99,7 @@ export function usePushToTalk({
           : 'Microphone access was denied. Enable mic permissions in Chrome and try again.';
       setMicError(message);
     }
-  }, [clearTimer, disabled, isRecording, onRecordingComplete, onRecordingStart, stopTracks]);
+  }, [clearTimer, disabled, isRecording, stopTracks]);
 
   const stopRecording = useCallback(() => {
     const recorder = mediaRecorderRef.current;

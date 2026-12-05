@@ -1,4 +1,24 @@
 export type TTSProvider = 'browser' | 'elevenlabs';
+export type TurnRoute = 'backchannel' | 'prefetch' | 'kb_fastpath' | 'full_llm' | 'demo';
+export type DriftStatus = 'on_track' | 'premature_solutioning' | 'out_of_scope_drift' | 'rabbit_hole';
+
+export interface TurnMetrics {
+  stt_ms: number;
+  router_ms: number;
+  llm_ms: number;
+  tts_ms: number;
+  total_ms: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  cost_usd: number;
+  model: string;
+  stt_model: string;
+  route: TurnRoute;
+  api_status_code: number;
+  drift_status: DriftStatus;
+  interrupted: boolean;
+}
 
 export type PhaseId =
   | 'brief_clarify'
@@ -61,6 +81,11 @@ export interface TranscriptTurn {
   delivery_notes: string | null;
   whiteboard_snapshot: string | null;
   whiteboard_diff_summary: string | null;
+  turn_seq?: number | null;
+  route?: TurnRoute | null;
+  is_backchannel?: boolean;
+  drift_status?: DriftStatus | null;
+  metrics?: TurnMetrics | null;
 }
 
 export interface SessionState {
@@ -82,6 +107,8 @@ export interface SessionState {
   current_phase: PhaseInfo;
   phases: PhaseInfo[];
   elapsed_seconds: number;
+  ai_wait_seconds?: number;
+  active_turn_seq?: number;
   curveballs_injected: number[];
   interviewers: InterviewerPersona[];
   candidate_brief_markdown: string;
@@ -113,6 +140,12 @@ export interface TurnResponse {
   elapsed_seconds: number;
   curveballs_injected: number[];
   whiteboard_snapshot: WhiteboardSnapshotMeta | null;
+  turn_seq?: number;
+  route?: TurnRoute;
+  is_backchannel?: boolean;
+  drift_status?: DriftStatus;
+  drift_nudge?: string | null;
+  metrics?: TurnMetrics | null;
   should_hard_stop: boolean;
 }
 

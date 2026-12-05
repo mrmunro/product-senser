@@ -99,10 +99,15 @@ export const api = {
     whiteboardPng?: Blob | null;
     whiteboardDiff?: Record<string, unknown> | null;
     whiteboardScene?: string | null;
+    turnSeq?: number;
+    signal?: AbortSignal;
   }): Promise<TurnResponse> {
     const form = new FormData();
     form.append('elapsed_seconds', String(Math.max(0, Math.floor(params.elapsedSeconds))));
     form.append('speaking_duration_seconds', params.speakingDurationSeconds.toFixed(1));
+    if (params.turnSeq !== undefined) {
+      form.append('turn_seq', String(params.turnSeq));
+    }
     if (params.audioBlob) {
       const ext = params.audioBlob.type.includes('mp4') ? 'm4a' : 'webm';
       form.append('audio', params.audioBlob, `turn.${ext}`);
@@ -119,7 +124,19 @@ export const api = {
     return fetch(`/api/sessions/${encodeURIComponent(params.sessionId)}/turn`, {
       method: 'POST',
       body: form,
+      signal: params.signal,
     }).then((r) => handleJson<TurnResponse>(r));
+  },
+
+  cancelTurn(
+    sessionId: string,
+    seq?: number,
+  ): Promise<{ cancelled_seq: number; active_turn_seq: number }> {
+    return fetch(`/api/sessions/${encodeURIComponent(sessionId)}/turns/cancel`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(seq !== undefined ? { seq } : {}),
+    }).then((r) => handleJson<{ cancelled_seq: number; active_turn_seq: number }>(r));
   },
 
   saveFinalWhiteboard(params: {

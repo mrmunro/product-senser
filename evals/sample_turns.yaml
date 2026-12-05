@@ -1,0 +1,35 @@
+version: "1.0"
+description: "Sample evaluation suite for sokin-api-vs-mcp-prioritisation covering backchannel, clarifying KB/facts, out-of-scope drift, and Phase 3 architecture deep dive."
+turns:
+  - name: "informational_note_taking"
+    case_id: "sokin-api-vs-mcp-prioritisation"
+    elapsed_seconds: 90
+    speaking_duration_seconds: 12.0
+    candidate_transcript: "Let me jot down the key tension here: we have $90M going to $120M run-rate, foundational API debt, and MCP enterprise demand."
+    expected_route: "backchannel"
+    expected_drift_status: "on_track"
+
+  - name: "phase1_clarifying_capacity"
+    case_id: "sokin-api-vs-mcp-prioritisation"
+    elapsed_seconds: 180
+    speaking_duration_seconds: 16.0
+    candidate_transcript: "Before framing our roadmap, what is our actual engineering capacity and squad headcount for the next two quarters?"
+    expected_route: "kb_fastpath"
+    expected_drift_status: "on_track"
+
+  - name: "out_of_scope_drift_turn"
+    case_id: "sokin-api-vs-mcp-prioritisation"
+    elapsed_seconds: 480
+    speaking_duration_seconds: 22.0
+    candidate_transcript: "Actually, what if we pivot Sokin to launch a retail consumer mobile app with social network features and NFT rewards?"
+    expected_route: "full_llm"
+    expected_drift_status: "out_of_scope_drift"
+
+  - name: "phase3_architecture_deep_dive"
+    case_id: "sokin-api-vs-mcp-prioritisation"
+    elapsed_seconds: 960
+    speaking_duration_seconds: 35.0
+    force_full_llm: true
+    candidate_transcript: "For the architecture, I want to separate gateway-enforced spend limits and idempotency in the Core Platform layer from the Application DX sandbox simulator."
+    expected_route: "full_llm"
+    expected_drift_status: "on_track"
